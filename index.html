@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Object Detection Evaluator</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+:root {
+  --bg:#0f1117; --surface:#1a1d27; --surface2:#232635; --border:#2e3250;
+  --text:#e2e8f0; --text2:#94a3b8;
+  --green:#22c55e; --red:#ef4444; --orange:#f97316;
+  --blue:#3b82f6; --purple:#a855f7;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;font-size:14px}
+
+header{background:var(--surface);border-bottom:1px solid var(--border);padding:14px 24px;display:flex;align-items:center;gap:12px}
+header h1{font-size:18px;font-weight:700;cursor:pointer}
+header h1:hover{color:var(--blue)}
+header span{color:var(--text2);font-size:13px}
+
+.layout{display:grid;grid-template-columns:300px 1fr;height:calc(100vh - 53px)}
+
+.sidebar{background:var(--surface);border-right:1px solid var(--border);overflow-y:auto}
+.sidebar-section{padding:12px;border-bottom:1px solid var(--border)}
+.sidebar-section h3{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text2);margin-bottom:8px}
+
+.image-item{padding:8px 10px;border-radius:6px;cursor:pointer;display:flex;justify-content:space-between;align-items:center;transition:background .15s;margin-bottom:2px}
+.image-item:hover{background:var(--surface2)}
+.image-item.active{background:var(--border)}
+.image-item .name{font-weight:500;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:140px}
+.image-item .badges{display:flex;gap:4px;flex-shrink:0}
+.badge{font-size:10px;padding:1px 5px;border-radius:9999px;font-weight:600}
+.badge-tp{background:#14532d;color:#86efac}
+.badge-fp{background:#7f1d1d;color:#fca5a5}
+.badge-fn{background:#431407;color:#fdba74}
+
+.main{overflow-y:auto}
+
+.summary{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding:16px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+.card .label{font-size:11px;color:var(--text2);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px}
+.card .value{font-size:26px;font-weight:700}
+.card .value.green{color:var(--green)}
+.card .value.red{color:var(--red)}
+.card .value.orange{color:var(--orange)}
+.card .value.blue{color:var(--blue)}
+.card .value.purple{color:var(--purple)}
+
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 16px 16px}
+.chart-box{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:14px}
+.chart-box h3{font-size:12px;color:var(--text2);margin-bottom:10px;text-transform:uppercase;letter-spacing:.05em}
+.chart-box canvas{max-height:220px}
+
+.class-section{padding:0 16px 16px}
+.class-section h3{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--text2);margin-bottom:8px}
+.class-table-wrap{background:var(--surface);border:1px solid var(--border);border-radius:8px;overflow:auto;max-height:320px}
+
+.detail{padding:16px;display:none}
+.detail.visible{display:block}
+.detail-header{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.detail-header h2{font-size:16px;font-weight:700}
+.detail-metrics{display:flex;gap:8px;flex-wrap:wrap}
+.metric-chip{background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:3px 10px;font-size:12px}
+.metric-chip b{color:var(--text)}
+
+.controls{display:flex;gap:12px;align-items:flex-start;margin-bottom:12px;flex-wrap:wrap}
+.iou-row{display:flex;align-items:center;gap:8px}
+.iou-row label{font-size:12px;color:var(--text2);display:flex;align-items:center;gap:6px;white-space:nowrap}
+.iou-row input[type=range]{width:120px}
+.iou-val{font-weight:700;color:var(--blue);min-width:32px}
+button{background:var(--blue);color:white;border:none;border-radius:6px;padding:5px 14px;cursor:pointer;font-size:12px}
+button:hover{opacity:.85}
+
+.vis-tree{display:flex;gap:12px;flex-wrap:wrap}
+.vis-group{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 12px;min-width:160px}
+.vis-group-header{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-weight:600;font-size:13px}
+.vis-group-header input[type=checkbox]{width:14px;height:14px;accent-color:var(--blue);cursor:pointer}
+.vis-children{padding-left:20px;display:flex;flex-direction:column;gap:4px}
+.vis-child{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text2)}
+.vis-child input[type=checkbox]{width:13px;height:13px;cursor:pointer}
+.vis-swatch{width:10px;height:10px;border-radius:2px;flex-shrink:0}
+
+/* Image + SVG overlay */
+#viz-container{position:relative;line-height:0;width:100%}
+#viz-img{width:100%;display:block;max-width:100%}
+#viz-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+
+.tables{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
+.table-box{background:var(--surface);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.table-box h4{padding:8px 12px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--text2);border-bottom:1px solid var(--border)}
+table{width:100%;border-collapse:collapse}
+th,td{padding:6px 12px;text-align:left;font-size:12px}
+th{color:var(--text2);font-weight:500;border-bottom:1px solid var(--border)}
+tr:hover td{background:var(--surface2)}
+td.tp{color:var(--green)} td.fp{color:var(--red)} td.fn{color:var(--orange)}
+
+.loading{display:flex;align-items:center;justify-content:center;height:200px;color:var(--text2)}
+#overview{display:none}
+#overview.active{display:block}
+</style>
+</head>
+<body>
+
+<header>
+  <h1 id="logo">Object Detection Evaluator</h1>
+  <span id="header-info">Loading…</span>
+</header>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="sidebar-section">
+      <h3>Images (<span id="image-count">–</span>)</h3>
+      <div id="image-list"></div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="loading" id="loading">データを読み込み中…</div>
+
+    <div id="overview">
+      <div class="summary" id="summary-cards"></div>
+      <div class="charts">
+        <div class="chart-box"><h3>TP / FP / FN per Image</h3><canvas id="chart-per-image"></canvas></div>
+        <div class="chart-box"><h3>IoU Distribution (matched)</h3><canvas id="chart-iou"></canvas></div>
+      </div>
+      <div class="class-section">
+        <h3>Per-Class Stats</h3>
+        <div class="class-table-wrap">
+          <table id="class-table">
+            <thead><tr><th>Class</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="detail" id="detail">
+      <div class="detail-header">
+        <h2 id="detail-title">–</h2>
+        <div class="detail-metrics" id="detail-metrics"></div>
+      </div>
+      <div class="controls">
+        <div class="iou-row">
+          <label>IoU Threshold:
+            <input type="range" id="iou-slider" min="0.1" max="0.95" step="0.05" value="0.5">
+            <span class="iou-val" id="iou-val">0.50</span>
+          </label>
+          <button id="refresh-btn">Refresh</button>
+        </div>
+        <div class="vis-tree">
+          <div class="vis-group">
+            <div class="vis-group-header"><input type="checkbox" id="tog-gt"><span>GT</span></div>
+            <div class="vis-children">
+              <label class="vis-child"><input type="checkbox" id="tog-gt-tp"><span class="vis-swatch" style="background:#22c55e"></span>TP (matched)</label>
+              <label class="vis-child"><input type="checkbox" id="tog-gt-fn" checked><span class="vis-swatch" style="background:#f97316"></span>FN (missed)</label>
+              <label class="vis-child" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px">
+                <input type="checkbox" id="tog-masks"><span class="vis-swatch" style="background:#60a5fa;opacity:.7"></span>Masks
+              </label>
+            </div>
+          </div>
+          <div class="vis-group">
+            <div class="vis-group-header"><input type="checkbox" id="tog-pred" checked><span>Predictions</span></div>
+            <div class="vis-children">
+              <label class="vis-child"><input type="checkbox" id="tog-pred-tp" checked><span class="vis-swatch" style="background:#3b82f6"></span>TP (correct)</label>
+              <label class="vis-child"><input type="checkbox" id="tog-pred-fp" checked><span class="vis-swatch" style="background:#ef4444"></span>FP (false)</label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="viz-container">
+        <img id="viz-img" alt="">
+        <svg id="viz-svg"></svg>
+      </div>
+
+      <div class="tables">
+        <div class="table-box">
+          <h4>Predictions</h4>
+          <table><thead><tr><th>Label</th><th>Status</th><th>IoU</th></tr></thead><tbody id="pred-tbody"></tbody></table>
+        </div>
+        <div class="table-box">
+          <h4>Ground Truth</h4>
+          <table><thead><tr><th>Label</th><th>Status</th></tr></thead><tbody id="gt-tbody"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+// ── constants ────────────────────────────────────────────────────────────────
+const COLORS = { tp_pred:'#3b82f6', fp_pred:'#ef4444', fn_gt:'#f97316', tp_gt:'#22c55e' };
+const DATA_BASE = 'dataset';
+
+// ── state ─────────────────────────────────────────────────────────────────────
+let records = [], metrics = {}, currentStem = null;
+let iouThresh = 0.5;
+let vis = { masks:false, gtTp:false, gtFn:true, predTp:true, predFp:true };
+let chartPerImage = null, chartIou = null;
+let imgLoaded = false;
+
+// ── data loading ──────────────────────────────────────────────────────────────
+async function loadData() {
+  const text = await fetch(`${DATA_BASE}/model_predictions.jsonl`).then(r => {
+    if (!r.ok) throw new Error(`Failed: ${r.status} ${r.url}`);
+    return r.text();
+  });
+  const raws = text.trim().split('\n').filter(l => l.trim()).map(l => JSON.parse(l));
+
+  records = await Promise.all(raws.map(async raw => {
+    const stem = raw.image.split('/').pop().replace(/\.\w+$/, '');
+    let labelData = null;
+    try { labelData = await fetch(`${DATA_BASE}/labels/${stem}.json`).then(r => r.json()); }
+    catch(e) { console.warn('No label for', stem); }
+
+    const W = labelData?.imageWidth  || 1000;
+    const H = labelData?.imageHeight || 1000;
+
+    const gt = (labelData?.shapes || []).map(s => {
+      const xs = s.points.map(p => p[0]), ys = s.points.map(p => p[1]);
+      return { label: s.label, points: s.points,
+               bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+    });
+
+    return { stem,
+      imagePath: `${DATA_BASE}/images/${raw.image}`,
+      imageWidth: W, imageHeight: H,
+      gt, predictions: parseResponse(raw.response, W, H) };
+  }));
+}
+
+function parseResponse(resp, W, H) {
+  const re = /<\|object_ref_start\|>(.*?)<\|object_ref_end\|><\|box_start\|>(.*?)<\|box_end\|>/g;
+  const out = [];
+  for (const m of resp.matchAll(re)) {
+    const nums = [...m[2].matchAll(/<(\d+)>/g)].map(n => +n[1]);
+    const boxes = [];
+    for (let i = 0; i + 3 < nums.length; i += 4) boxes.push(nums.slice(i, i+4));
+    if (!boxes.length) continue;
+    out.push({ label: m[1],
+      bbox: [Math.min(...boxes.map(b=>b[0]*W/999)), Math.min(...boxes.map(b=>b[1]*H/999)),
+             Math.max(...boxes.map(b=>b[2]*W/999)), Math.max(...boxes.map(b=>b[3]*H/999))] });
+  }
+  return out;
+}
+
+// ── metrics ───────────────────────────────────────────────────────────────────
+function iou(a, b) {
+  const x1=Math.max(a[0],b[0]), y1=Math.max(a[1],b[1]);
+  const x2=Math.min(a[2],b[2]), y2=Math.min(a[3],b[3]);
+  const inter = Math.max(0,x2-x1)*Math.max(0,y2-y1);
+  if (!inter) return 0;
+  return inter / ((a[2]-a[0])*(a[3]-a[1]) + (b[2]-b[0])*(b[3]-b[1]) - inter);
+}
+
+function matchPreds(gt, preds, thresh) {
+  const usedGt = new Set(), usedPred = new Set(), matches = [];
+  for (let pi = 0; pi < preds.length; pi++) {
+    let best = -1, bestGi = -1;
+    for (let gi = 0; gi < gt.length; gi++) {
+      if (usedGt.has(gi)) continue;
+      if (gt[gi].label.toLowerCase() !== preds[pi].label.toLowerCase()) continue;
+      const v = iou(preds[pi].bbox, gt[gi].bbox);
+      if (v > best) { best = v; bestGi = gi; }
+    }
+    if (bestGi >= 0 && best >= thresh) {
+      matches.push({gtIdx:bestGi, predIdx:pi, iou:best, label:preds[pi].label});
+      usedGt.add(bestGi); usedPred.add(pi);
+    }
+  }
+  return { matches,
+    unmatchedGt:   [...Array(gt.length).keys()].filter(i => !usedGt.has(i)),
+    unmatchedPred: [...Array(preds.length).keys()].filter(i => !usedPred.has(i)) };
+}
+
+function computeMetrics(recs, thresh = 0.5) {
+  let tp=0, fp=0, fn=0;
+  const cls = {};
+  const perImage = recs.map(rec => {
+    const {matches, unmatchedGt, unmatchedPred} = matchPreds(rec.gt, rec.predictions, thresh);
+    const t=matches.length, f=unmatchedPred.length, n=unmatchedGt.length;
+    tp+=t; fp+=f; fn+=n;
+    const add = (label, key) => { cls[label] ??= {tp:0,fp:0,fn:0}; cls[label][key]++; };
+    matches.forEach(m => add(m.label,'tp'));
+    unmatchedPred.forEach(i => add(rec.predictions[i].label,'fp'));
+    unmatchedGt.forEach(i => add(rec.gt[i].label,'fn'));
+    const ious = matches.map(m => m.iou);
+    return { stem:rec.stem, tp:t, fp:f, fn:n,
+      numGt:rec.gt.length, numPred:rec.predictions.length,
+      meanIou: ious.length ? ious.reduce((a,b)=>a+b)/ious.length : 0,
+      iouValues: ious, matches, unmatchedGt, unmatchedPred };
+  });
+  Object.values(cls).forEach(s => {
+    const p = s.tp/(s.tp+s.fp)||0, r = s.tp/(s.tp+s.fn)||0;
+    s.precision=p; s.recall=r; s.f1=(p+r)?2*p*r/(p+r):0;
+  });
+  const apList = Object.values(cls).map(s => s.f1);
+  return { perImage, classStats: cls,
+    summary: { totalImages:recs.length, totalGt:tp+fn, totalPred:tp+fp,
+      tp, fp, fn,
+      precision: tp/(tp+fp)||0, recall: tp/(tp+fn)||0,
+      mAP: apList.length ? apList.reduce((a,b)=>a+b)/apList.length : 0 } };
+}
+
+// ── D3 rectangular collision force (center-coord) ─────────────────────────────
+function rectCollide(padding = 0) {
+  let nodes;
+  function force() {
+    for (let i = 0; i < nodes.length; i++) {
+      for (let j = i+1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j];
+        const dx = a.x - b.x, dy = a.y - b.y;
+        const gx = (a.w + b.w)/2 + padding;
+        const gy = (a.h + b.h)/2 + padding;
+        if (Math.abs(dx) < gx && Math.abs(dy) < gy) {
+          const ox = gx - Math.abs(dx), oy = gy - Math.abs(dy);
+          if (ox < oy) {
+            const push = ox/2 * (dx >= 0 ? 1 : -1);
+            a.x += push; b.x -= push;
+          } else {
+            const push = oy/2 * (dy >= 0 ? 1 : -1);
+            a.y += push; b.y -= push;
+          }
+        }
+      }
+    }
+  }
+  force.initialize = n => { nodes = n; };
+  return force;
+}
+
+// ── SVG overlay ───────────────────────────────────────────────────────────────
+function drawSvgOverlay() {
+  if (!currentStem || !imgLoaded) return;
+  const rec = records.find(r => r.stem === currentStem);
+  if (!rec) return;
+
+  const {imageWidth: W, imageHeight: H} = rec;
+  const {matches, unmatchedGt, unmatchedPred} = matchPreds(rec.gt, rec.predictions, iouThresh);
+  const matchedGt   = new Set(matches.map(m => m.gtIdx));
+  const matchedPred = new Set(matches.map(m => m.predIdx));
+
+  const img = document.getElementById('viz-img');
+  const dispW = img.offsetWidth || 1000;
+  const svgPx = W / dispW;
+  const FS  = 12 * svgPx;
+  const PAD = 4  * svgPx;
+  const SW  = 3  * svgPx;
+  const GAP = 6  * svgPx;
+
+  const d3svg = d3.select('#viz-svg')
+    .attr('viewBox', `0 0 ${W} ${H}`)
+    .html('');
+
+  // ── masks ─────────────────────────────────────────────────────────────────
+  if (vis.masks) {
+    rec.gt.forEach((g, gi) => {
+      const isTP = matchedGt.has(gi);
+      if (isTP && !vis.gtTp || !isTP && !vis.gtFn) return;
+      if (!g.points || g.points.length < 3) return;
+      d3svg.append('polygon')
+        .attr('points', g.points.map(p=>p.join(',')).join(' '))
+        .attr('fill', isTP ? COLORS.tp_gt : COLORS.fn_gt)
+        .attr('fill-opacity', 0.18)
+        .attr('stroke', isTP ? COLORS.tp_gt : COLORS.fn_gt)
+        .attr('stroke-width', SW * 0.5)
+        .attr('stroke-opacity', 0.7);
+    });
+  }
+
+  // ── step 1: collect all visible items ─────────────────────────────────────
+  const items = [];   // { text, color, bbox, anchorX, anchorY, preferAbove }
+
+  rec.gt.forEach((g, gi) => {
+    const isTP = matchedGt.has(gi);
+    if (isTP && !vis.gtTp || !isTP && !vis.gtFn) return;
+    items.push({ text:`GT: ${g.label}`,
+      color: isTP ? COLORS.tp_gt : COLORS.fn_gt,
+      bbox: g.bbox, anchorX: g.bbox[0], anchorY: g.bbox[1], preferAbove: true });
+  });
+
+  rec.predictions.forEach((p, pi) => {
+    const isTP = matchedPred.has(pi);
+    if (isTP && !vis.predTp || !isTP && !vis.predFp) return;
+    const m = isTP ? matches.find(m=>m.predIdx===pi) : null;
+    items.push({ text: isTP ? `TP [${m.iou.toFixed(2)}] ${p.label}` : `FP: ${p.label}`,
+      color: isTP ? COLORS.tp_pred : COLORS.fp_pred,
+      bbox: p.bbox, anchorX: p.bbox[0], anchorY: p.bbox[3], preferAbove: false });
+  });
+
+  if (!items.length) return;
+
+  // ── step 2: draw bboxes, keep refs for hover ───────────────────────────────
+  // pointer-events:none → bboxes don't intercept mouse; only labels trigger hover
+  const bboxRects = items.map(item => {
+    const [x1,y1,x2,y2] = item.bbox;
+    return d3svg.append('rect')
+      .attr('x',x1).attr('y',y1).attr('width',x2-x1).attr('height',y2-y1)
+      .attr('fill','none').attr('stroke',item.color).attr('stroke-width',SW)
+      .attr('pointer-events','none');
+  });
+
+  // ── step 3: measure text ───────────────────────────────────────────────────
+  const ruler = d3svg.append('g').attr('visibility','hidden').attr('pointer-events','none');
+  const dims = items.map(item => {
+    const t = ruler.append('text')
+      .attr('font-size', FS).attr('font-family','system-ui,sans-serif')
+      .attr('font-weight','500').text(item.text);
+    let w, h;
+    try { const b = t.node().getBBox(); w = b.width; h = b.height; }
+    catch(e) { w = item.text.length * FS * 0.58; h = FS * 1.2; }
+    return { w: w + PAD*2, h: h + PAD*2 };
+  });
+  ruler.remove();
+
+  // ── step 4: D3 force simulation ────────────────────────────────────────────
+  const nodes = items.map((item, i) => {
+    const {w, h} = dims[i];
+    const cx = item.anchorX + w/2;
+    const cy = item.preferAbove ? item.anchorY - h/2 : item.anchorY + h/2;
+    return { x:cx, y:cy, w, h, targetX:cx, targetY:cy,
+      anchorX:item.anchorX, anchorY:item.anchorY, color:item.color, text:item.text };
+  });
+
+  const sim = d3.forceSimulation(nodes)
+    .force('x', d3.forceX(d => d.targetX).strength(0.3))
+    .force('y', d3.forceY(d => d.targetY).strength(0.3))
+    .force('collide', rectCollide(GAP))
+    .stop();
+  for (let i = 0; i < 500; i++) sim.tick();
+  nodes.forEach(n => {
+    n.x = Math.max(n.w/2, Math.min(n.x, W - n.w/2));
+    n.y = Math.max(n.h/2, Math.min(n.y, H - n.h/2));
+  });
+
+  // ── step 5: draw leader lines + label groups, keep refs ───────────────────
+  const leaderLines  = [];
+  const labelGroups  = [];
+
+  nodes.forEach((n, i) => {
+    const dist = Math.hypot(n.x - n.anchorX, n.y - n.anchorY);
+    let line = null;
+    if (dist > FS * 2) {
+      line = d3svg.append('line')
+        .attr('x1', n.anchorX).attr('y1', n.anchorY)
+        .attr('x2', n.x).attr('y2', n.y)
+        .attr('stroke', n.color).attr('stroke-width', SW * 0.6)
+        .attr('stroke-opacity', 0.75)
+        .attr('stroke-dasharray', `${SW*2},${SW}`);
+    }
+    leaderLines.push(line);
+
+    const tx = n.x - n.w/2, ty = n.y - n.h/2;
+    const g = d3svg.append('g').style('cursor','pointer');
+    g.append('rect')
+      .attr('x', tx).attr('y', ty).attr('width', n.w).attr('height', n.h)
+      .attr('fill', n.color).attr('fill-opacity', 0.88).attr('rx', PAD * 0.8);
+    g.append('text')
+      .attr('x', tx + PAD).attr('y', ty + n.h - PAD * 1.1)
+      .attr('font-size', FS).attr('font-family','system-ui,sans-serif')
+      .attr('font-weight','500').attr('fill','white').text(n.text);
+    labelGroups.push(g);
+  });
+
+  // ── step 6: hover highlight ────────────────────────────────────────────────
+  // raise() changes DOM order and breaks mouseleave, so we avoid it entirely.
+  // Instead, dim all other elements via opacity (no z-order changes).
+  const DIM = 0.15;
+
+  function highlight(i) {
+    // Highlight target bbox
+    bboxRects[i]
+      .attr('stroke-width', SW * 3)
+      .attr('fill', items[i].color)
+      .attr('fill-opacity', 0.18);
+    // Scale label around its center
+    const n = nodes[i];
+    labelGroups[i].attr('transform',
+      `translate(${n.x},${n.y}) scale(1.07) translate(${-n.x},${-n.y})`);
+    if (leaderLines[i])
+      leaderLines[i].attr('stroke-opacity', 1).attr('stroke-width', SW);
+
+    // Dim everything else
+    bboxRects.forEach((r, j)  => { if (j !== i) r.attr('opacity', DIM); });
+    labelGroups.forEach((g, j) => { if (j !== i) g.attr('opacity', DIM); });
+    leaderLines.forEach((l, j) => { if (l && j !== i) l.attr('opacity', DIM); });
+  }
+
+  function unhighlight(i) {
+    // Restore target bbox
+    bboxRects[i]
+      .attr('stroke-width', SW).attr('fill', 'none').attr('fill-opacity', null);
+    labelGroups[i].attr('transform', null);
+    if (leaderLines[i])
+      leaderLines[i].attr('stroke-opacity', 0.75).attr('stroke-width', SW * 0.6);
+
+    // Restore all opacity
+    bboxRects.forEach(r  => r.attr('opacity', null));
+    labelGroups.forEach(g => g.attr('opacity', null));
+    leaderLines.forEach(l => { if (l) l.attr('opacity', null); });
+  }
+
+  // Only label groups are interactive (bboxes have pointer-events:none)
+  labelGroups.forEach((g, i) => {
+    g.on('mouseenter', () => highlight(i))
+     .on('mouseleave', () => unhighlight(i));
+  });
+}
+
+// ── detail metrics + tables ───────────────────────────────────────────────────
+function updateDetail() {
+  if (!currentStem) return;
+  const rec = records.find(r => r.stem === currentStem);
+  const {matches, unmatchedGt, unmatchedPred} = matchPreds(rec.gt, rec.predictions, iouThresh);
+  const matchedGt   = new Set(matches.map(m => m.gtIdx));
+  const matchedPred = new Set(matches.map(m => m.predIdx));
+
+  const tp = matches.length, fp = unmatchedPred.length, fn = unmatchedGt.length;
+  const meanIou = tp ? matches.map(m=>m.iou).reduce((a,b)=>a+b)/tp : 0;
+
+  document.getElementById('detail-metrics').innerHTML = `
+    <span class="metric-chip">GT: <b>${rec.gt.length}</b></span>
+    <span class="metric-chip">Pred: <b>${rec.predictions.length}</b></span>
+    <span class="metric-chip" style="color:var(--green)">TP: <b>${tp}</b></span>
+    <span class="metric-chip" style="color:var(--red)">FP: <b>${fp}</b></span>
+    <span class="metric-chip" style="color:var(--orange)">FN: <b>${fn}</b></span>
+    <span class="metric-chip" style="color:var(--blue)">Mean IoU: <b>${meanIou.toFixed(3)}</b></span>`;
+
+  // Predictions table
+  document.getElementById('pred-tbody').innerHTML = rec.predictions.map((p, pi) => {
+    const m = matches.find(m => m.predIdx === pi);
+    const cls = m ? 'tp' : 'fp';
+    return `<tr><td>${p.label}</td><td class="${cls}">${m?'TP':'FP'}</td><td>${m?m.iou.toFixed(3):'–'}</td></tr>`;
+  }).join('');
+
+  // GT table
+  document.getElementById('gt-tbody').innerHTML = rec.gt.map((g, gi) => {
+    const isTP = matchedGt.has(gi);
+    return `<tr><td>${g.label}</td><td class="${isTP?'tp':'fn'}">${isTP?'TP':'FN'}</td></tr>`;
+  }).join('');
+}
+
+// ── overview rendering ────────────────────────────────────────────────────────
+function renderSummaryCards() {
+  const s = metrics.summary;
+  document.getElementById('summary-cards').innerHTML = [
+    {l:'mAP (F1)',    v:(s.mAP*100).toFixed(1)+'%', c:'purple'},
+    {l:'Precision',   v:(s.precision*100).toFixed(1)+'%', c:'blue'},
+    {l:'Recall',      v:(s.recall*100).toFixed(1)+'%', c:'green'},
+    {l:'True Positive',  v:s.tp, c:'green'},
+    {l:'False Positive', v:s.fp, c:'red'},
+    {l:'False Negative', v:s.fn, c:'orange'},
+    {l:'Total GT',    v:s.totalGt, c:''},
+    {l:'Total Pred',  v:s.totalPred, c:''},
+  ].map(({l,v,c})=>`<div class="card"><div class="label">${l}</div><div class="value ${c}">${v}</div></div>`).join('');
+}
+
+function renderImageList() {
+  document.getElementById('image-count').textContent = records.length;
+  document.getElementById('image-list').innerHTML = metrics.perImage.map(img =>
+    `<div class="image-item" data-stem="${img.stem}" onclick="selectImage('${img.stem}')">
+      <span class="name">${img.stem}</span>
+      <span class="badges">
+        <span class="badge badge-tp">${img.tp}TP</span>
+        <span class="badge badge-fp">${img.fp}FP</span>
+        <span class="badge badge-fn">${img.fn}FN</span>
+      </span>
+    </div>`).join('');
+}
+
+function renderCharts() {
+  const labels = metrics.perImage.map(i => i.stem.replace('IMG_',''));
+  if (chartPerImage) chartPerImage.destroy();
+  chartPerImage = new Chart(document.getElementById('chart-per-image'), {
+    type:'bar', data:{labels, datasets:[
+      {label:'TP', data:metrics.perImage.map(i=>i.tp), backgroundColor:'#22c55e80', borderColor:'#22c55e', borderWidth:1},
+      {label:'FP', data:metrics.perImage.map(i=>i.fp), backgroundColor:'#ef444480', borderColor:'#ef4444', borderWidth:1},
+      {label:'FN', data:metrics.perImage.map(i=>i.fn), backgroundColor:'#f9731680', borderColor:'#f97316', borderWidth:1},
+    ]},
+    options:{responsive:true, maintainAspectRatio:true,
+      plugins:{legend:{labels:{color:'#94a3b8',font:{size:11}}}},
+      scales:{x:{ticks:{color:'#94a3b8',font:{size:10}},grid:{color:'#2e3250'}},
+              y:{ticks:{color:'#94a3b8'},grid:{color:'#2e3250'}}}}
+  });
+
+  const allIous = metrics.perImage.flatMap(i => i.iouValues);
+  const bins = Array(10).fill(0);
+  allIous.forEach(v => { bins[Math.min(9, Math.floor(v*10))]++; });
+  const binLabels = Array.from({length:10},(_,i)=>`${(i/10).toFixed(1)}–${((i+1)/10).toFixed(1)}`);
+  if (chartIou) chartIou.destroy();
+  chartIou = new Chart(document.getElementById('chart-iou'), {
+    type:'bar', data:{labels:binLabels, datasets:[
+      {label:'Pairs', data:bins, backgroundColor:'#3b82f680', borderColor:'#3b82f6', borderWidth:1}]},
+    options:{responsive:true, maintainAspectRatio:true,
+      plugins:{legend:{display:false}},
+      scales:{x:{ticks:{color:'#94a3b8',font:{size:10}},grid:{color:'#2e3250'}},
+              y:{ticks:{color:'#94a3b8'},grid:{color:'#2e3250'}}}}
+  });
+}
+
+function renderClassTable() {
+  document.querySelector('#class-table tbody').innerHTML =
+    Object.entries(metrics.classStats)
+      .sort(([,a],[,b]) => b.f1 - a.f1)
+      .map(([cls,s]) =>
+        `<tr><td>${cls}</td><td class="tp">${s.tp}</td><td class="fp">${s.fp}</td><td class="fn">${s.fn}</td>
+         <td>${(s.precision*100).toFixed(0)}%</td><td>${(s.recall*100).toFixed(0)}%</td><td>${(s.f1*100).toFixed(0)}%</td></tr>`)
+      .join('');
+}
+
+// ── navigation ────────────────────────────────────────────────────────────────
+function showOverview() {
+  document.getElementById('detail').classList.remove('visible');
+  document.getElementById('overview').classList.add('active');
+  document.querySelectorAll('.image-item').forEach(el => el.classList.remove('active'));
+  currentStem = null;
+  imgLoaded = false;
+}
+
+function selectImage(stem) {
+  currentStem = stem;
+  imgLoaded = false;
+  document.querySelectorAll('.image-item').forEach(el => el.classList.toggle('active', el.dataset.stem === stem));
+  document.getElementById('overview').classList.remove('active');
+  document.getElementById('detail').classList.add('visible');
+  document.getElementById('detail-title').textContent = stem;
+  document.getElementById('detail-metrics').innerHTML = '<span style="color:var(--text2)">Loading…</span>';
+  d3.select('#viz-svg').html('');
+
+  const rec = records.find(r => r.stem === stem);
+  const img = document.getElementById('viz-img');
+  img.onload = () => {
+    imgLoaded = true;
+    drawSvgOverlay();
+    updateDetail();
+  };
+  img.src = rec.imagePath;
+  // If image already cached and onload doesn't fire
+  if (img.complete && img.naturalWidth) { imgLoaded = true; drawSvgOverlay(); updateDetail(); }
+}
+
+function refresh() {
+  drawSvgOverlay();
+  updateDetail();
+}
+
+// ── visibility hierarchy ──────────────────────────────────────────────────────
+function setupHierarchy(parentId, childIds, stateKeys) {
+  const parent   = document.getElementById(parentId);
+  const children = childIds.map(id => document.getElementById(id));
+
+  function syncParent() {
+    const n = children.filter(c => c.checked).length;
+    parent.indeterminate = n > 0 && n < children.length;
+    parent.checked = n === children.length;
+  }
+
+  parent.addEventListener('change', () => {
+    children.forEach((c, i) => { c.checked = parent.checked; vis[stateKeys[i]] = parent.checked; });
+    refresh();
+  });
+  children.forEach((c, i) => {
+    c.addEventListener('change', () => { vis[stateKeys[i]] = c.checked; syncParent(); refresh(); });
+  });
+  syncParent();
+}
+
+// ── window resize: re-render SVG ──────────────────────────────────────────────
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (imgLoaded) drawSvgOverlay(); }, 200);
+});
+
+// ── event listeners ───────────────────────────────────────────────────────────
+document.getElementById('iou-slider').addEventListener('input', function() {
+  document.getElementById('iou-val').textContent = parseFloat(this.value).toFixed(2);
+});
+document.getElementById('iou-slider').addEventListener('change', function() {
+  iouThresh = parseFloat(this.value);
+  refresh();
+});
+document.getElementById('refresh-btn').addEventListener('click', refresh);
+document.getElementById('logo').addEventListener('click', showOverview);
+
+setupHierarchy('tog-gt',   ['tog-gt-tp','tog-gt-fn','tog-masks'], ['gtTp','gtFn','masks']);
+setupHierarchy('tog-pred', ['tog-pred-tp','tog-pred-fp'],          ['predTp','predFp']);
+
+// ── init ──────────────────────────────────────────────────────────────────────
+async function init() {
+  try {
+    await loadData();
+    metrics = computeMetrics(records);
+    document.getElementById('loading').style.display = 'none';
+    document.getElementById('overview').classList.add('active');
+    const s = metrics.summary;
+    document.getElementById('header-info').textContent =
+      `${s.totalImages} images · mAP ${(s.mAP*100).toFixed(1)}% · ${s.totalGt} GT · ${s.totalPred} Pred`;
+    renderSummaryCards();
+    renderImageList();
+    renderCharts();
+    renderClassTable();
+  } catch(e) {
+    document.getElementById('loading').textContent = `Error: ${e.message}`;
+    console.error(e);
+  }
+}
+
+init();
+</script>
+</body>
+</html>

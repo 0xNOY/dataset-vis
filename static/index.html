@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Object Detection Evaluator</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1117;
+    --surface: #1a1d27;
+    --surface2: #232635;
+    --border: #2e3250;
+    --text: #e2e8f0;
+    --text2: #94a3b8;
+    --green: #22c55e;
+    --red: #ef4444;
+    --orange: #f97316;
+    --blue: #3b82f6;
+    --purple: #a855f7;
+    --yellow: #eab308;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Inter', system-ui, sans-serif; font-size: 14px; }
+
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; align-items: center; gap: 12px; }
+  header h1 { font-size: 18px; font-weight: 700; }
+  header span { color: var(--text2); font-size: 13px; }
+
+  .layout { display: grid; grid-template-columns: 300px 1fr; height: calc(100vh - 53px); }
+
+  /* Sidebar */
+  .sidebar { background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto; display: flex; flex-direction: column; }
+  .sidebar-section { padding: 12px; border-bottom: 1px solid var(--border); }
+  .sidebar-section h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text2); margin-bottom: 8px; }
+
+  .image-item { padding: 8px 10px; border-radius: 6px; cursor: pointer; display: flex; justify-content: space-between; align-items: center; transition: background .15s; margin-bottom: 2px; }
+  .image-item:hover { background: var(--surface2); }
+  .image-item.active { background: var(--border); }
+  .image-item .name { font-weight: 500; font-size: 13px; }
+  .image-item .badges { display: flex; gap: 4px; }
+  .badge { font-size: 10px; padding: 1px 5px; border-radius: 9999px; font-weight: 600; }
+  .badge-tp { background: #14532d; color: #86efac; }
+  .badge-fp { background: #7f1d1d; color: #fca5a5; }
+  .badge-fn { background: #431407; color: #fdba74; }
+
+  /* Main */
+  .main { overflow-y: auto; }
+
+  /* Summary cards */
+  .summary { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; padding: 16px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .card .label { font-size: 11px; color: var(--text2); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 6px; }
+  .card .value { font-size: 26px; font-weight: 700; }
+  .card .value.green { color: var(--green); }
+  .card .value.red { color: var(--red); }
+  .card .value.orange { color: var(--orange); }
+  .card .value.blue { color: var(--blue); }
+  .card .value.purple { color: var(--purple); }
+
+  /* Charts row */
+  .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 16px 16px; }
+  .chart-box { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  .chart-box h3 { font-size: 12px; color: var(--text2); margin-bottom: 10px; text-transform: uppercase; letter-spacing: .05em; }
+  .chart-box canvas { max-height: 220px; }
+
+  /* Image detail */
+  .detail { padding: 16px; display: none; }
+  .detail.visible { display: block; }
+  .detail-header { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .detail-header h2 { font-size: 16px; font-weight: 700; }
+  .detail-metrics { display: flex; gap: 8px; flex-wrap: wrap; }
+  .metric-chip { background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; font-size: 12px; }
+  .metric-chip b { color: var(--text); }
+
+  .controls { display: flex; gap: 12px; align-items: flex-start; margin-bottom: 12px; flex-wrap: wrap; }
+  .controls label { font-size: 12px; color: var(--text2); display: flex; align-items: center; gap: 6px; }
+  .controls input[type=range] { width: 120px; }
+  .controls button { background: var(--blue); color: white; border: none; border-radius: 6px; padding: 5px 14px; cursor: pointer; font-size: 12px; }
+  .controls button:hover { opacity: .85; }
+
+  /* Visibility tree */
+  .vis-tree { display: flex; gap: 16px; flex-wrap: wrap; }
+  .vis-group { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; min-width: 160px; }
+  .vis-group-header { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-weight: 600; font-size: 13px; }
+  .vis-group-header input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--blue); cursor: pointer; }
+  .vis-children { padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+  .vis-child { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text2); }
+  .vis-child input[type=checkbox] { width: 13px; height: 13px; cursor: pointer; }
+  .vis-swatch { width: 10px; height: 10px; border-radius: 2px; flex-shrink: 0; }
+  .iou-row { display: flex; align-items: center; gap: 8px; }
+
+  .viz-image { width: 100%; max-width: 100%; border-radius: 8px; border: 1px solid var(--border); display: block; }
+
+  .tables { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 14px; }
+  .table-box { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .table-box h4 { padding: 8px 12px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text2); border-bottom: 1px solid var(--border); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 6px 12px; text-align: left; font-size: 12px; }
+  th { color: var(--text2); font-weight: 500; border-bottom: 1px solid var(--border); }
+  tr:hover td { background: var(--surface2); }
+  td.tp { color: var(--green); }
+  td.fp { color: var(--red); }
+  td.fn { color: var(--orange); }
+
+  /* Class stats */
+  .class-section { padding: 0 16px 16px; }
+  .class-section h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text2); margin-bottom: 8px; }
+  .class-table-wrap { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: auto; max-height: 320px; }
+
+  .tab-bar { display: flex; gap: 2px; padding: 0 16px; margin-bottom: 0; border-bottom: 1px solid var(--border); }
+  .tab { padding: 8px 16px; cursor: pointer; font-size: 13px; color: var(--text2); border-bottom: 2px solid transparent; transition: color .15s; }
+  .tab.active { color: var(--text); border-bottom-color: var(--blue); }
+
+  .tab-content { display: none; }
+  .tab-content.active { display: block; }
+
+  .loading { display: flex; align-items: center; justify-content: center; height: 200px; color: var(--text2); }
+  .iou-thresh-val { font-weight: 700; color: var(--blue); min-width: 32px; }
+
+  /* Legend */
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 11px; color: var(--text2); margin-bottom: 10px; }
+  .legend-item { display: flex; align-items: center; gap: 4px; }
+  .legend-dot { width: 10px; height: 10px; border-radius: 2px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Object Detection Evaluator</h1>
+  <span id="header-info">Loading…</span>
+</header>
+
+<div class="layout">
+  <!-- Sidebar: image list -->
+  <aside class="sidebar">
+    <div class="sidebar-section">
+      <h3>Images (<span id="image-count">–</span>)</h3>
+      <div id="image-list"></div>
+    </div>
+  </aside>
+
+  <!-- Main content -->
+  <main class="main" id="main">
+    <div class="loading" id="loading">Loading dataset…</div>
+
+    <!-- Overview tab -->
+    <div id="overview" class="tab-content">
+      <div class="summary" id="summary-cards"></div>
+
+      <div class="charts">
+        <div class="chart-box">
+          <h3>TP / FP / FN per Image</h3>
+          <canvas id="chart-per-image"></canvas>
+        </div>
+        <div class="chart-box">
+          <h3>IoU Distribution (matched pairs)</h3>
+          <canvas id="chart-iou"></canvas>
+        </div>
+      </div>
+
+      <div class="class-section">
+        <h3>Per-Class Stats (F1 / Precision / Recall)</h3>
+        <div class="class-table-wrap">
+          <table id="class-table">
+            <thead><tr><th>Class</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- Image detail -->
+    <div id="detail" class="detail">
+      <div class="detail-header">
+        <h2 id="detail-title">–</h2>
+        <div class="detail-metrics" id="detail-metrics"></div>
+      </div>
+      <div class="controls">
+        <div class="iou-row">
+          <label style="white-space:nowrap">IoU Threshold:
+            <input type="range" id="iou-slider" min="0.1" max="0.95" step="0.05" value="0.5">
+            <span class="iou-thresh-val" id="iou-val">0.50</span>
+          </label>
+          <button id="refresh-btn">Refresh</button>
+        </div>
+
+        <div class="vis-tree">
+          <!-- GT group -->
+          <div class="vis-group">
+            <div class="vis-group-header">
+              <input type="checkbox" id="tog-gt" checked>
+              <span>GT</span>
+            </div>
+            <div class="vis-children">
+              <label class="vis-child">
+                <input type="checkbox" id="tog-gt-tp">
+                <span class="vis-swatch" style="background:#22c55e"></span>
+                TP (matched)
+              </label>
+              <label class="vis-child">
+                <input type="checkbox" id="tog-gt-fn" checked>
+                <span class="vis-swatch" style="background:#f97316"></span>
+                FN (missed)
+              </label>
+              <label class="vis-child" style="margin-top:4px;border-top:1px solid var(--border);padding-top:4px">
+                <input type="checkbox" id="tog-masks">
+                <span class="vis-swatch" style="background:#60a5fa;opacity:.7"></span>
+                Masks
+              </label>
+            </div>
+          </div>
+
+          <!-- Predictions group -->
+          <div class="vis-group">
+            <div class="vis-group-header">
+              <input type="checkbox" id="tog-pred" checked>
+              <span>Predictions</span>
+            </div>
+            <div class="vis-children">
+              <label class="vis-child">
+                <input type="checkbox" id="tog-pred-tp" checked>
+                <span class="vis-swatch" style="background:#3b82f6"></span>
+                TP (correct)
+              </label>
+              <label class="vis-child">
+                <input type="checkbox" id="tog-pred-fp" checked>
+                <span class="vis-swatch" style="background:#ef4444"></span>
+                FP (false)
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <img id="detail-img" class="viz-image" alt="">
+      <div class="tables">
+        <div class="table-box">
+          <h4>Predictions</h4>
+          <table><thead><tr><th>Label</th><th>Status</th><th>IoU</th></tr></thead>
+          <tbody id="pred-table-body"></tbody></table>
+        </div>
+        <div class="table-box">
+          <h4>Ground Truth</h4>
+          <table><thead><tr><th>Label</th><th>Status</th></tr></thead>
+          <tbody id="gt-table-body"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+// ── state ────────────────────────────────────────────────────────────────────
+let summary = null;
+let imageList = [];
+let classStats = {};
+let currentStem = null;
+let chartPerImage = null;
+let chartIou = null;
+
+// ── init ─────────────────────────────────────────────────────────────────────
+async function init() {
+  const [sumRes, imgRes, clsRes] = await Promise.all([
+    fetch('/api/summary').then(r => r.json()),
+    fetch('/api/images').then(r => r.json()),
+    fetch('/api/class_stats').then(r => r.json()),
+  ]);
+  summary = sumRes;
+  imageList = imgRes;
+  classStats = clsRes;
+
+  document.getElementById('loading').style.display = 'none';
+  document.getElementById('overview').classList.add('active');
+  document.getElementById('header-info').textContent =
+    `${summary.total_images} images · mAP ${(summary.mAP*100).toFixed(1)}% · ${summary.total_gt} GT · ${summary.total_pred} Pred`;
+  document.getElementById('image-count').textContent = summary.total_images;
+
+  renderSummaryCards();
+  renderImageList();
+  renderCharts();
+  renderClassTable();
+}
+
+// ── summary cards ─────────────────────────────────────────────────────────────
+function renderSummaryCards() {
+  const cards = [
+    { label: 'mAP (F1)', value: (summary.mAP * 100).toFixed(1) + '%', cls: 'purple' },
+    { label: 'Precision', value: (summary.precision * 100).toFixed(1) + '%', cls: 'blue' },
+    { label: 'Recall', value: (summary.recall * 100).toFixed(1) + '%', cls: 'green' },
+    { label: 'True Positive', value: summary.tp, cls: 'green' },
+    { label: 'False Positive', value: summary.fp, cls: 'red' },
+    { label: 'False Negative', value: summary.fn, cls: 'orange' },
+    { label: 'Total GT', value: summary.total_gt, cls: '' },
+    { label: 'Total Pred', value: summary.total_pred, cls: '' },
+  ];
+  document.getElementById('summary-cards').innerHTML = cards.map(c =>
+    `<div class="card"><div class="label">${c.label}</div><div class="value ${c.cls}">${c.value}</div></div>`
+  ).join('');
+}
+
+// ── image list ────────────────────────────────────────────────────────────────
+function renderImageList() {
+  const container = document.getElementById('image-list');
+  container.innerHTML = imageList.map(img => `
+    <div class="image-item" data-stem="${img.stem}" onclick="selectImage('${img.stem}')">
+      <span class="name">${img.stem}</span>
+      <span class="badges">
+        <span class="badge badge-tp">${img.tp}TP</span>
+        <span class="badge badge-fp">${img.fp}FP</span>
+        <span class="badge badge-fn">${img.fn}FN</span>
+      </span>
+    </div>
+  `).join('');
+}
+
+// ── charts ────────────────────────────────────────────────────────────────────
+function renderCharts() {
+  const labels = imageList.map(i => i.stem.replace('IMG_', ''));
+  const tps = imageList.map(i => i.tp);
+  const fps = imageList.map(i => i.fp);
+  const fns = imageList.map(i => i.fn);
+
+  if (chartPerImage) chartPerImage.destroy();
+  chartPerImage = new Chart(document.getElementById('chart-per-image'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'TP', data: tps, backgroundColor: '#22c55e80', borderColor: '#22c55e', borderWidth: 1 },
+        { label: 'FP', data: fps, backgroundColor: '#ef444480', borderColor: '#ef4444', borderWidth: 1 },
+        { label: 'FN', data: fns, backgroundColor: '#f9731680', borderColor: '#f97316', borderWidth: 1 },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: { legend: { labels: { color: '#94a3b8', font: { size: 11 } } } },
+      scales: {
+        x: { stacked: false, ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#2e3250' } },
+        y: { ticks: { color: '#94a3b8' }, grid: { color: '#2e3250' } },
+      },
+    },
+  });
+
+  // IoU histogram
+  const allIous = imageList.flatMap(i => i.iou_values);
+  const bins = Array(10).fill(0);
+  allIous.forEach(v => { const b = Math.min(9, Math.floor(v * 10)); bins[b]++; });
+  const binLabels = ['0.0','0.1','0.2','0.3','0.4','0.5','0.6','0.7','0.8','0.9'].map((v,i)=>`${v}–${(+v+0.1).toFixed(1)}`);
+
+  if (chartIou) chartIou.destroy();
+  chartIou = new Chart(document.getElementById('chart-iou'), {
+    type: 'bar',
+    data: {
+      labels: binLabels,
+      datasets: [{ label: 'Pairs', data: bins, backgroundColor: '#3b82f680', borderColor: '#3b82f6', borderWidth: 1 }],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: '#94a3b8', font: { size: 10 } }, grid: { color: '#2e3250' } },
+        y: { ticks: { color: '#94a3b8' }, grid: { color: '#2e3250' } },
+      },
+    },
+  });
+}
+
+// ── class table ───────────────────────────────────────────────────────────────
+function renderClassTable() {
+  const tbody = document.querySelector('#class-table tbody');
+  tbody.innerHTML = Object.entries(classStats).sort((a,b) => b[1].f1 - a[1].f1).map(([cls, s]) => `
+    <tr>
+      <td>${cls}</td>
+      <td class="tp">${s.tp}</td>
+      <td class="fp">${s.fp}</td>
+      <td class="fn">${s.fn}</td>
+      <td>${(s.precision*100).toFixed(0)}%</td>
+      <td>${(s.recall*100).toFixed(0)}%</td>
+      <td>${(s.f1*100).toFixed(0)}%</td>
+    </tr>
+  `).join('');
+}
+
+// ── image detail ──────────────────────────────────────────────────────────────
+async function selectImage(stem) {
+  currentStem = stem;
+  document.querySelectorAll('.image-item').forEach(el => el.classList.toggle('active', el.dataset.stem === stem));
+  document.getElementById('overview').classList.remove('active');
+  document.getElementById('detail').classList.add('visible');
+  document.getElementById('detail-title').textContent = stem;
+  document.getElementById('detail-img').src = '';
+  document.getElementById('detail-metrics').innerHTML = '<span style="color:var(--text2)">Loading…</span>';
+  await loadImageDetail(stem);
+}
+
+function getVisParams() {
+  const f = id => document.getElementById(id).checked ? '1' : '0';
+  return `masks=${f('tog-masks')}&show_gt_tp=${f('tog-gt-tp')}&show_gt_fn=${f('tog-gt-fn')}&show_pred_tp=${f('tog-pred-tp')}&show_pred_fp=${f('tog-pred-fp')}`;
+}
+
+async function loadImageDetail(stem) {
+  const iouThresh = parseFloat(document.getElementById('iou-slider').value);
+  const res = await fetch(`/api/image/${stem}?iou_thresh=${iouThresh}&${getVisParams()}`);
+  const d = await res.json();
+
+  document.getElementById('detail-metrics').innerHTML = `
+    <span class="metric-chip">GT: <b>${d.num_gt}</b></span>
+    <span class="metric-chip">Pred: <b>${d.num_pred}</b></span>
+    <span class="metric-chip" style="color:var(--green)">TP: <b>${d.tp}</b></span>
+    <span class="metric-chip" style="color:var(--red)">FP: <b>${d.fp}</b></span>
+    <span class="metric-chip" style="color:var(--orange)">FN: <b>${d.fn}</b></span>
+    <span class="metric-chip" style="color:var(--blue)">Mean IoU: <b>${d.mean_iou}</b></span>
+  `;
+
+  document.getElementById('detail-img').src = `data:image/jpeg;base64,${d.image_b64}`;
+
+  // Build match lookup
+  const predStatus = {}; // pred_idx → {status, iou}
+  const gtStatus = {};   // gt_idx → status
+  d.matches.forEach(m => { predStatus[m.pred_idx] = { status: 'TP', iou: m.iou }; gtStatus[m.gt_idx] = 'TP'; });
+
+  const predBody = document.getElementById('pred-table-body');
+  predBody.innerHTML = d.predictions.map((p, i) => {
+    const ps = predStatus[i];
+    const cls = ps ? 'tp' : 'fp';
+    const statusText = ps ? 'TP' : 'FP';
+    const iouText = ps ? ps.iou.toFixed(3) : '–';
+    return `<tr><td>${p.label}</td><td class="${cls}">${statusText}</td><td>${iouText}</td></tr>`;
+  }).join('');
+
+  const gtBody = document.getElementById('gt-table-body');
+  gtBody.innerHTML = d.gt.map((g, i) => {
+    const gs = gtStatus[i];
+    const cls = gs ? 'tp' : 'fn';
+    const statusText = gs ? 'TP' : 'FN';
+    return `<tr><td>${g.label}</td><td class="${cls}">${statusText}</td></tr>`;
+  }).join('');
+}
+
+// ── hierarchical visibility checkboxes ───────────────────────────────────────
+function setupHierarchy(parentId, childIds) {
+  const parent = document.getElementById(parentId);
+  const children = childIds.map(id => document.getElementById(id));
+
+  function updateParent() {
+    const checked = children.filter(c => c.checked).length;
+    parent.indeterminate = checked > 0 && checked < children.length;
+    parent.checked = checked === children.length;
+  }
+
+  parent.addEventListener('change', () => {
+    children.forEach(c => { c.checked = parent.checked; });
+    if (currentStem) loadImageDetail(currentStem);
+  });
+
+  children.forEach(c => {
+    c.addEventListener('change', () => {
+      updateParent();
+      if (currentStem) loadImageDetail(currentStem);
+    });
+  });
+}
+
+setupHierarchy('tog-gt',   ['tog-gt-tp', 'tog-gt-fn', 'tog-masks']);
+setupHierarchy('tog-pred', ['tog-pred-tp', 'tog-pred-fp']);
+
+// Set initial indeterminate state for GT parent (only FN checked by default)
+(function() {
+  const gtChildren = ['tog-gt-tp', 'tog-gt-fn', 'tog-masks'].map(id => document.getElementById(id));
+  const checked = gtChildren.filter(c => c.checked).length;
+  const parent = document.getElementById('tog-gt');
+  parent.indeterminate = checked > 0 && checked < gtChildren.length;
+  parent.checked = checked === gtChildren.length;
+})();
+
+// ── other controls ────────────────────────────────────────────────────────────
+document.getElementById('iou-slider').addEventListener('input', function() {
+  document.getElementById('iou-val').textContent = parseFloat(this.value).toFixed(2);
+});
+document.getElementById('iou-slider').addEventListener('change', () => {
+  if (currentStem) loadImageDetail(currentStem);
+});
+document.getElementById('refresh-btn').addEventListener('click', () => {
+  if (currentStem) loadImageDetail(currentStem);
+});
+
+// ── back to overview ──────────────────────────────────────────────────────────
+document.querySelector('header h1').style.cursor = 'pointer';
+document.querySelector('header h1').addEventListener('click', () => {
+  document.getElementById('detail').classList.remove('visible');
+  document.getElementById('overview').classList.add('active');
+  document.querySelectorAll('.image-item').forEach(el => el.classList.remove('active'));
+  currentStem = null;
+});
+
+init().catch(console.error);
+</script>
+</body>
+</html>
